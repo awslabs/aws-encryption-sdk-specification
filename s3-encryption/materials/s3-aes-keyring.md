@@ -15,7 +15,7 @@ The key words "MUST", "MUST NOT", "REQUIRED", "SHALL", "SHALL NOT", "SHOULD", "S
 
 ## Interface
 
-The AesKeyring MUST implement the [Keyring interface](https://github.com/awslabs/aws-encryption-sdk-specification/blob/master/s3-encryption/materials/keyrings.md#interface) and include the behavior described in the [S3 Keyring](https://github.com/awslabs/aws-encryption-sdk-specification/blob/master/s3-encryption/materials/s3-keyring.md).
+The AesKeyring MUST implement the [Keyring interface](keyrings.md#interface) and include the behavior described in the [S3 Keyring](s3-keyring.md).
 
 ## Initialization
 
