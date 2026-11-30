@@ -93,7 +93,7 @@ OnDecrypt MUST verify the AES-GCM authentication tag before setting the plaintex
 
 #### AESWrap
 
-When AESWrap is selected, OnDecrypt MUST un wrap the [encrypted data key ciphertext](../structures.md#ciphertext) using the AES Key Wrap algorithm defined in [RFC 3394](https://www.rfc-editor.org/rfc/rfc3394) with the selected decryption key.
+When AESWrap is selected, OnDecrypt MUST unwrap the [encrypted data key ciphertext](../structures.md#ciphertext) using the AES Key Wrap algorithm defined in [RFC 3394](https://www.rfc-editor.org/rfc/rfc3394) with the selected decryption key.
 
 #### AES
 
