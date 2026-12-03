@@ -51,7 +51,7 @@ how the libraries behave in their application.
 This can lead to frustrating debugging sessions where users
 are required to have explicit tests to assert they are using a particular feature
 correctly, or if customers are using any of the KMS keyrings users have to have
-AWS Cloudwatch open to verify their application is sending values users expect.
+AWS CloudTrail open to verify their application is sending values users expect.
 This can be seen as a best practice and users may find this a good exercise;
 however, CT's libraries do not make debugging an easy task.
 
@@ -80,12 +80,12 @@ The [EMF Metrics Worker](../../framework/emf-metrics-worker.md) that CT ships
 meets this requirement only in languages without an EMF library.
 In languages with one, the worker is a wrapper around the EMF library
 and is subject to how that EMF library writes documents.
-Some EMF libraries write on the calling thread when a transaction is flushed,
+Some EMF libraries write on the calling thread when a transaction's Metrics Record is closed,
 for example to standard output, or to the CloudWatch agent in Python and Node.js.
-In those languages, the client's call to Flush at the end of an operation
+In those languages, the client's call to Close at the end of an operation
 can block for as long as that write takes.
 A customer who needs a guarantee that metrics never block
-can supply their own Metrics Worker.
+can supply their own Metrics Worker implementation.
 
 ## Points of Integration
 
@@ -166,7 +166,8 @@ structure EncryptInput {
 
   frameLength: FrameLength,
 
-+ metricsWorker: aws.cryptography.materialProviders#MetricsWorkerReference
++ metricsWorker: aws.cryptography.materialProviders#MetricsWorkerReference,
++ metricsRecordId: aws.cryptography.materialProviders#MetricsRecordId
 }
 ...
 structure DecryptInput {
@@ -183,9 +184,14 @@ structure DecryptInput {
   //# - [Encryption Context](#encryption-context)
   encryptionContext: aws.cryptography.materialProviders#EncryptionContext,
 
-+ metricsWorker: aws.cryptography.materialProviders#MetricsWorkerReference
++ metricsWorker: aws.cryptography.materialProviders#MetricsWorkerReference,
++ metricsRecordId: aws.cryptography.materialProviders#MetricsRecordId
 }
 ```
+
+`metricsRecordId` lets a customer use their own request ID
+to identify the operation's measurements.
+It is ignored when `metricsWorker` is not supplied.
 
 ## Transactions
 
@@ -207,15 +213,39 @@ and each creates transactions differently:
   Each intercepted DynamoDB operation is one transaction.
   A batch or transactional operation, such as BatchWriteItem or TransactWriteItems,
   is one transaction for the whole call, even when it covers several items or tables.
+  If the tables in one call are configured with different Metrics Workers,
+  the DB-ESDK MUST create one Metrics Record from each distinct Metrics Worker,
+  and MUST record each table's measurements on the Metrics Record from that table's Metrics Worker.
+  Tables configured with the same Metrics Worker MUST share one Metrics Record.
 - **DynamoDB Item Encryptor operations.**
   When a customer calls EncryptItem or DecryptItem directly,
   that call is one transaction, and the Item Encryptor MUST create it.
 
+The customer calls intercepted operations on the AWS SDK's DynamoDB client,
+so the DB-ESDK cannot add a record ID parameter to them.
+The DB-ESDK SHOULD let a customer supply a record ID for an intercepted operation
+through the per-request mechanism the AWS SDK offers in that language,
+without sending the record ID to DynamoDB.
+If one is supplied, the DB-ESDK MUST pass it to NewRecord,
+on every Metrics Record it creates for that operation.
+See [Per-request record ID](#per-request-record-id).
+
+If DynamoDB returns a request ID for an intercepted operation,
+in a response or in an error,
+the DB-ESDK MUST record it with AddProperty under the label `DbEsdk.DynamoDbRequestId`
+on every Metrics Record of that operation.
+The DB-ESDK MUST NOT close those Metrics Records
+until it has recorded the request ID or the operation has failed without one.
+
 When the DB-ESDK calls the Item Encryptor while handling an intercepted operation,
-it MUST pass the Metrics Worker and the transactionId of that operation's transaction.
-The Item Encryptor MUST NOT create a second transaction in that case.
+it MUST pass the Metrics Record of that operation's transaction.
+The Item Encryptor MUST NOT create a second Metrics Record in that case.
 
 Only the customer-facing API creates a transaction.
+Each transaction has one Metrics Record,
+and the Metrics Record holds every record made for that transaction.
+See [Issue 1](#issue-1-how-are-records-from-different-layers-tied-to-one-request)
+for why each layer receives a Metrics Record instead of a record ID.
 
 ```mermaid
 sequenceDiagram
@@ -224,45 +254,57 @@ sequenceDiagram
     participant CMM
     participant Keyring
     participant Worker as Customer's Metrics Worker
+    participant Record as Metrics Record
     Customer->>Client: Encrypt(..., metricsWorker)
-    Client->>Client: generate transactionId
-    Client->>CMM: GetEncryptionMaterials(..., metricsWorker, transactionId)
-    CMM->>Worker: AddCount("CacheMiss", 1, transactionId)
-    CMM->>Keyring: OnEncrypt(..., metricsWorker, transactionId)
-    Keyring->>Worker: AddTime("KmsLatency", 11, transactionId)
-    Client->>Worker: Flush(transactionId)
+    Client->>Worker: NewRecord()
+    Worker-->>Client: record
+    Client->>CMM: GetEncryptionMaterials(..., record)
+    CMM->>Record: AddCount("CacheMiss", 1)
+    CMM->>Keyring: OnEncrypt(..., record)
+    Keyring->>Record: AddTime("KmsLatency", 11)
+    Client->>Record: Close()
     Client->>Customer: result
 ```
 
 If a customer-facing API is called with a Metrics Worker,
-the client MUST generate a new transactionId for that call.
+the client MUST call NewRecord on that Metrics Worker once for that call,
+before it calls any downstream component.
 
-The transactionId MUST be unique for each call.
-The transactionId SHOULD be a random version 4 UUID.
-The transactionId MUST NOT be derived from the plaintext, the encryption context,
-or any key material.
+If the customer supplied a record ID for the call,
+the client MUST pass it to NewRecord as the `recordId`.
+The record ID is an input to NewRecord only.
+The client MUST NOT pass it to downstream components.
 
-The client MUST pass the supplied Metrics Worker and the transactionId
-to downstream components.
+NewRecord MUST return a new Metrics Record on each call.
+A Metrics Record MUST NOT hold records from more than one transaction.
 
-A CMM or keyring that calls AddTime, AddCount, or AddProperty
-MUST set the transactionId it received on that call.
+The client MUST pass the Metrics Record to downstream components.
+CMM and keyring inputs carry the Metrics Record, not the Metrics Worker.
+
+A CMM or keyring that records a metric
+MUST record it on the Metrics Record it received.
 
 A CMM or keyring that calls another CMM or keyring
-MUST pass on the Metrics Worker and the transactionId it received.
+MUST pass on the Metrics Record it received.
 
-CMMs and keyrings MUST NOT call Flush or Shutdown.
+CMMs and keyrings MUST NOT call Close on a Metrics Record they received.
 
-The client MUST call Flush on the supplied Metrics Worker with the transactionId
+The client MUST call Close on the Metrics Record
 after the operation completes, whether the operation succeeds or fails.
 
 For a streaming operation, the operation completes when the stream is closed
 or fails.
 
+Calls on a Metrics Record after Close MUST do nothing.
+
+A Metrics Record MUST be safe to use from more than one thread or async task,
+because the layers of one transaction may record from different threads or tasks.
+
 The client MUST NOT call Shutdown on the supplied Metrics Worker.
 The customer owns the Metrics Worker's lifecycle.
 
-A failure in any Metrics Worker call MUST NOT cause the operation to fail.
+A failure in any Metrics Worker or Metrics Record call MUST NOT cause the operation to fail.
+If NewRecord fails, the client MUST perform the operation without a Metrics Record.
 
 ## Issues and Alternatives
 
@@ -279,10 +321,6 @@ to supply their metrics workers in one place rather than to reason about which
 operations should get metrics. Additionally, this option would be a blanket
 over the entire CT stack and output all metrics the library tracks.
 
-This option also gives customers a very nice integration point of always capture
-metrics to this one worker and to only sometimes capture metrics to this
-other worker.
-
 #### No (recommended)
 
 Since this would be an optional argument to the client, adding the option
@@ -291,7 +329,7 @@ to add the optional argument later on to remove the option would be a one-way
 door since customers who use the optional feature would get build errors.
 
 As CT learns from its customers, more and more
-of them seems to prefer or rather are forced to do request overrides for
+of them seem to prefer or rather are forced to do request overrides for
 specific requests.
 
 Additionally, there is nuanced behavior that CT would need to decide to determine
@@ -315,16 +353,155 @@ such as AWS KMS calls and cache lookups.
 Records from every layer must be tied to the same request,
 and concurrent requests through one Metrics Worker must not mix.
 
-#### Pass a transactionId in every input (recommended)
+#### Pass a record ID in every input
 
-Every input that gets `metricsWorker` also gets an optional `transactionId`,
-and every layer forwards it on each call to the Metrics Worker.
-See [Transactions](#transactions).
+Every input that gets `metricsWorker` also gets an optional record ID.
+The client takes the record ID from the customer or generates one,
+and every layer passes it on each call to the Metrics Worker.
+The Metrics Worker keeps a map from record ID to the records received for it,
+and writes a request's records when the client calls `Flush` with its record ID.
 
-This makes the transactionId visible in the model,
-but adds a second field to every input.
-Any layer, including a customer's custom keyring, that forgets to forward it
-silently splits the request across documents.
+This makes the Metrics Worker stateful.
+One Metrics Worker is shared by every concurrent request,
+so the map must be locked,
+and it needs a memory bound,
+because nothing removes a transaction that is never flushed.
+A transaction is never flushed when the operation is cancelled,
+when a component panics,
+or when a caller other than the client records with a record ID and never flushes it.
+Its records stay in the map until `Shutdown`.
+
+It also adds two fields to every CMM and keyring input,
+and both must be forwarded together.
+A layer, including a customer's custom keyring,
+that forwards the Metrics Worker but not the record ID
+does not fail.
+Its records are written as separate documents,
+without the request's other records.
+
+#### Pass a request-scoped Metrics Record (recommended)
+
+The Metrics Worker vends one Metrics Record per request,
+and the request's records are made on that object instead of being keyed by a record ID in a shared map.
+
+- The Metrics Worker has two operations: `NewRecord` and `Shutdown`.
+- `NewRecord` returns a Metrics Record.
+  It optionally takes a record ID, such as the customer's request ID,
+  and the Metrics Record carries it.
+- A Metrics Record has `AddTime`, `AddCount`, `AddProperty`, and `Close`.
+  None of them take a record ID.
+- The client calls `NewRecord` at the start of each customer-facing call,
+  passes the Metrics Record to downstream components,
+  and calls `Close` when the operation completes, whether it succeeds or fails.
+- CMMs and keyrings record on the Metrics Record they receive.
+  They do not close a Metrics Record they did not create.
+- `Close` writes the record.
+  Calls on a Metrics Record after `Close` do nothing.
+
+```mermaid
+sequenceDiagram
+    participant Customer
+    participant Client
+    participant CMM
+    participant Keyring
+    participant Worker as Customer's Metrics Worker
+    participant Record as Metrics Record
+    Customer->>Client: Encrypt(..., metricsWorker)
+    Client->>Worker: NewRecord()
+    Worker-->>Client: record
+    Client->>CMM: GetEncryptionMaterials(..., record)
+    CMM->>Record: AddCount("CacheMiss", 1)
+    CMM->>Keyring: OnEncrypt(..., record)
+    Keyring->>Record: AddTime("KmsLatency", 11)
+    Client->>Record: Close()
+    Client->>Customer: result
+```
+
+The Metrics Worker becomes stateless.
+It holds no records between calls.
+Each request's records live in its own Metrics Record,
+which the client creates and closes.
+So the Metrics Worker needs no map, no lock shared across requests, and no memory bound,
+and the memory held for records is bounded by the number of operations in progress.
+The record ID is given once, to `NewRecord`, and travels inside the Metrics Record.
+No layer below the client sees it, sets it, or forwards it,
+so the rules about generating and validating it apply only to the Metrics Worker.
+
+The API is simpler.
+Every CMM and keyring input gets one new field, the Metrics Record,
+instead of `metricsWorker` and a record ID.
+A layer cannot forward one without the other,
+so the failure where a layer's records are silently split from the request
+cannot happen.
+A layer that forwards nothing loses its downstream records under either option.
+
+A request whose operation is cancelled or panics
+no longer leaves records behind in a shared map.
+In languages that run code when an object is dropped, such as Rust,
+the Metrics Record can close itself and record that the operation was cancelled.
+In languages with garbage collection,
+an unclosed Metrics Record is lost rather than held until `Shutdown`.
+
+A Metrics Worker that wraps an EMF library works the same way under either option.
+In both, the worker builds a request's documents when the request ends
+(on `Flush` with a record ID, on `Close` for a Metrics Record),
+and the EMF library writes them.
+Only where the request's records are kept changes.
+
+A customer whose service already has a per-request metrics object
+can return a child of it from `NewRecord`,
+so the library's records land in the same document as the service's.
+With a record ID in every input, that customer's Metrics Worker
+must map each record ID to the right per-request object.
+
+The costs are:
+
+- The model has two interfaces instead of one,
+  and an operation on the Metrics Worker returns a Metrics Record.
+  A customer who writes their own Metrics Worker implements both.
+- The client must close the Metrics Record on every path,
+  the same obligation it has to call `Flush` with a record ID.
+- A Metrics Record is shared by the layers of one request,
+  so it must be safe to use when a layer records from another thread or async task.
+
+|                                           | Record ID in every input                           | Metrics Record                    |
+| ----------------------------------------- | -------------------------------------------------- | --------------------------------- |
+| New fields on each CMM and keyring input  | Two                                                | One                               |
+| Per-request state in the Metrics Worker   | A map of open transactions, locked across requests | None                              |
+| Memory bound                              | Must be enforced by the Metrics Worker             | Bounded by operations in progress |
+| A layer forwards only part of the context | Records split into separate documents              | Not possible                      |
+| Customer's own request ID                 | Passed through every layer                         | Given once to `NewRecord`         |
+| Cancelled or panicked operation           | Records held until `Shutdown`                      | Record closed on drop, or lost    |
+| Interfaces in the model                   | One                                                | Two                               |
+
+#### Return records in each layer's output
+
+Each CMM and keyring returns the records it made in its output,
+and the client sends them to the Metrics Worker at the end of the operation.
+The Metrics Worker does not need to group records by ID.
+
+This is rejected because a failed call returns an error, not an output,
+so the records of the calls that fail are lost.
+Those are the records customers most need.
+
+#### Write each record as soon as it is made
+
+The Metrics Worker writes every record immediately, as its own document.
+The Metrics Worker does not need to group records by ID and holds no state.
+
+This is rejected because records from one request are no longer in one document.
+A keyring's records carry none of the request's dimensions,
+such as the operation and its result,
+and counts made several times in one request are not summed.
+
+#### Keep the current request in thread-local or task-local storage
+
+The client stores the current request where any layer can find it,
+so inputs need no new field.
+
+This is rejected because the request is lost
+when work moves to another thread or async task,
+and several of the supported languages have no equivalent.
 
 ## Appendix
 
@@ -332,6 +509,49 @@ The following API changes are not complete. These changes assume that the new op
 is supplied to any additional downstream consumer that may or may not be listed here.
 
 ### MPL
+
+#### Metrics Worker and Metrics Record
+
+The MPL defines both interfaces,
+so that every library and every customer implementation shares them.
+The inputs and outputs of each operation are omitted here.
+
+```diff
+namespace aws.cryptography.materialProviders
+
+use aws.polymorph#reference
+use aws.polymorph#extendable
+
++@extendable
++resource MetricsWorker {
++  operations: [NewRecord, Shutdown]
++}
++
++@reference(resource: MetricsWorker)
++structure MetricsWorkerReference {}
++
++operation NewRecord {
++  input: NewRecordInput,
++  output: NewRecordOutput,
++}
++
++structure NewRecordInput {
++  recordId: MetricsRecordId
++}
++
++structure NewRecordOutput {
++  @required
++  metricsRecord: MetricsRecordReference
++}
++
++@extendable
++resource MetricsRecord {
++  operations: [AddTime, AddCount, AddProperty, Close]
++}
++
++@reference(resource: MetricsRecord)
++structure MetricsRecordReference {}
+```
 
 #### CMM Operations
 
@@ -375,8 +595,7 @@ structure GetEncryptionMaterialsInput {
 
   requiredEncryptionContextKeys: EncryptionContextKeys,
 
-+ metricsWorker: aws.cryptography.materialProviders#MetricsWorkerReference
-+ transactionId: String
++ metricsRecord: aws.cryptography.materialProviders#MetricsRecordReference
 }
 ...
 structure DecryptMaterialsInput {
@@ -410,8 +629,7 @@ structure DecryptMaterialsInput {
 
   reproducedEncryptionContext: EncryptionContext,
 
-+ metricsWorker: aws.cryptography.materialProviders#MetricsWorkerReference
-+ transactionId: String
++ metricsRecord: aws.cryptography.materialProviders#MetricsRecordReference
 }
 ```
 
@@ -452,8 +670,7 @@ structure OnEncryptInput {
   @required
   materials: EncryptionMaterials,
 
-+ metricsWorker: aws.cryptography.materialProviders#MetricsWorkerReference
-+ transactionId: String
++ metricsRecord: aws.cryptography.materialProviders#MetricsRecordReference
 }
 
 structure OnEncryptOutput {
@@ -477,8 +694,7 @@ structure OnDecryptInput {
   @required
   encryptedDataKeys: EncryptedDataKeyList,
 
-+ metricsWorker: aws.cryptography.materialProviders#MetricsWorkerReference
-+ transactionId: String
++ metricsRecord: aws.cryptography.materialProviders#MetricsRecordReference
 }
 
 structure OnDecryptOutput {
@@ -569,8 +785,40 @@ public class DynamoDbEnhancedTableEncryptionConfig {
 }
 ```
 
-For each transaction, the DB-ESDK passes the Metrics Worker and the transactionId to the CMM and keyring,
+For each transaction, the DB-ESDK calls NewRecord on the table's Metrics Worker
+and passes the Metrics Record to the CMM and keyring,
 as described in [Transactions](#transactions).
+
+#### Per-request record ID
+
+Each language's AWS SDK has its own way to attach a value to one request
+without sending it to the service.
+In the AWS SDK for Java 2.x, a request's override configuration can carry execution attributes,
+and the SDK merges them into the `ExecutionAttributes` that every interceptor receives for that request.
+The DB-ESDK for Java would publish an execution attribute for the record ID
+and read it in its interceptor:
+
+```java
+// Published by the DB-ESDK
+public static final ExecutionAttribute<String> METRICS_RECORD_ID =
+    new ExecutionAttribute<>("DbEsdkMetricsRecordId");
+
+// Set by the customer for one request
+ddb.putItem(PutItemRequest.builder()
+    .tableName("orders")
+    .item(item)
+    .overrideConfiguration(o -> o.putExecutionAttribute(
+        DynamoDbEncryptionExecutionAttribute.METRICS_RECORD_ID, requestId))
+    .build());
+```
+
+A customer whose request ID lives in thread-local context, such as a logging MDC,
+can copy it into this execution attribute with their own interceptor in `beforeExecution`.
+
+In Java, DynamoDB's request ID is available from `responseMetadata().requestId()` on a response
+and from `requestId()` on an `AwsServiceException`.
+
+The equivalent mechanisms in the other languages have not been chosen yet.
 
 ### S3EC
 
@@ -587,10 +835,10 @@ public PutObjectResponse putObject(PutObjectRequest putObjectRequest, RequestBod
           ...
 }
 
-+ public PutObjectResponse putObject(PutObjectRequest putObjectRequest, RequestBody requestBody, IMetricsWorker metricsWorker)
++ public PutObjectResponse putObject(PutObjectRequest putObjectRequest, RequestBody requestBody, IMetricsWorker metricsWorker, String metricsRecordId)
 +        throws AwsServiceException, SdkClientException {
 +          ...
-+          ## Pass the IMetricsWorker reference to the appropriate downstream consumers
++          ## Call NewRecord on the IMetricsWorker and pass the IMetricsRecord to the pipeline
 +}
 ...
 
@@ -603,10 +851,11 @@ public <T> T getObject(GetObjectRequest getObjectRequest,
 
 +public <T> T getObject(GetObjectRequest getObjectRequest,
 +                        ResponseTransformer<GetObjectResponse, T> responseTransformer,
-+                        IMetricsWorker metricsWorker)
++                        IMetricsWorker metricsWorker,
++                        String metricsRecordId)
 +        throws AwsServiceException, SdkClientException {
 +          ...
-+          ## Pass the IMetricsWorker reference to the appropriate downstream consumers
++          ## Call NewRecord on the IMetricsWorker and pass the IMetricsRecord to the pipeline
 +}
 ```
 
@@ -622,7 +871,7 @@ public class GetEncryptedObjectPipeline {
     private final long _bufferSize;
     private final InstructionFileConfig _instructionFileConfig;
     private final CommitmentPolicy _commitmentPolicy;
-+   private final IMetricsWorker _metricsWorker;
++   private final IMetricsRecord _metricsRecord;
 
     public static Builder builder() {
         return new Builder();
@@ -636,7 +885,7 @@ public class GetEncryptedObjectPipeline {
         this._bufferSize = builder._bufferSize;
         this._instructionFileConfig = builder._instructionFileConfig;
         this._commitmentPolicy = builder._commitmentPolicy;
-+       this._metricsWorker = builder._metricsWorkerl
++       this._metricsRecord = builder._metricsRecord;
     }
     ...
 }
@@ -652,7 +901,7 @@ public class PutEncryptedObjectPipeline {
   final private AsyncContentEncryptionStrategy _asyncContentEncryptionStrategy;
   final private ContentMetadataEncodingStrategy _contentMetadataEncodingStrategy;
   final private AlgorithmSuite _encryptionAlgorithm;
-+  final private IMetricsWorker _metricsWorker;
++  final private IMetricsRecord _metricsRecord;
 
   public static Builder builder() {
       return new Builder();
@@ -664,7 +913,7 @@ public class PutEncryptedObjectPipeline {
       this._asyncContentEncryptionStrategy = builder._asyncContentEncryptionStrategy;
       this._contentMetadataEncodingStrategy = builder._contentMetadataEncodingStrategy;
       this._encryptionAlgorithm = builder._encryptionAlgorithm;
-+     this._metricsWorker = builder._metricsWorker;
++     this._metricsRecord = builder._metricsRecord;
   }
 ...
 }
@@ -678,9 +927,9 @@ package software.amazon.encryption.s3.materials;
 import java.util.List;
 public interface Keyring {
     EncryptionMaterials onEncrypt(final EncryptionMaterials materials);
-+   EncryptionMaterials onEncrypt(final EncryptionMaterials materials, final IMetricsWorker metricsWorker);
++   EncryptionMaterials onEncrypt(final EncryptionMaterials materials, final IMetricsRecord metricsRecord);
     DecryptionMaterials onDecrypt(final DecryptionMaterials materials, final List<EncryptedDataKey> encryptedDataKeys);
-+   DecryptionMaterials onDecrypt(final DecryptionMaterials materials, final List<EncryptedDataKey> encryptedDataKeys, final IMetricsWorker metricsWorker);
++   DecryptionMaterials onDecrypt(final DecryptionMaterials materials, final List<EncryptedDataKey> encryptedDataKeys, final IMetricsRecord metricsRecord);
 }
 ```
 
@@ -691,8 +940,8 @@ package software.amazon.encryption.s3.materials;
 
 public interface CryptographicMaterialsManager {
     EncryptionMaterials getEncryptionMaterials(EncryptionMaterialsRequest request);
-+   EncryptionMaterials getEncryptionMaterials(EncryptionMaterialsRequest request, IMetricsWorker metricsWorker);
++   EncryptionMaterials getEncryptionMaterials(EncryptionMaterialsRequest request, IMetricsRecord metricsRecord);
     DecryptionMaterials decryptMaterials(DecryptMaterialsRequest request);
-+   DecryptionMaterials decryptMaterials(DecryptMaterialsRequest request, IMetricsWorker metricsWorker);
++   DecryptionMaterials decryptMaterials(DecryptMaterialsRequest request, IMetricsRecord metricsRecord);
 }
 ```

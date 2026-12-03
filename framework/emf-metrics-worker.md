@@ -44,18 +44,21 @@ in this document are to be interpreted as described in [RFC 2119](https://tools.
 An EMF document is a single JSON object that conforms to the
 [EMF specification](https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/CloudWatch_Embedded_Metric_Format_Specification.html).
 
-### Record
+### Measurement
 
-A record is the data from one call to
+A measurement is the data from one call to
 [AddTime](metrics-worker.md#addtime),
 [AddCount](metrics-worker.md#addcount),
-or [AddProperty](metrics-worker.md#addproperty).
+or [AddProperty](metrics-worker.md#addproperty)
+on a [Metrics Record](metrics-worker.md#metrics-record-interface).
 
-### Open transaction
+### RecordId
 
-An open transaction is the set of records the worker holds for one
-[transactionId](metrics-worker.md#transactionid)
-that has not yet been [flushed](#flush).
+A RecordId is the identifier written on every document of one Metrics Record.
+It is the [recordId](metrics-worker.md#recordid) supplied to NewRecord, if one is valid,
+and otherwise an identifier the worker generates.
+It ties together the documents written for one Metrics Record.
+The layers that record on a Metrics Record never see or set it.
 
 ### EMF library
 
@@ -201,39 +204,60 @@ For UDP, each datagram MUST contain exactly one document.
 
 ## Behaviors
 
-Every behavior MUST be safe to call concurrently from multiple threads.
+### NewRecord
 
-Records from concurrent calls with different transactionIds
-MUST NOT be written to the same document.
+[NewRecord](metrics-worker.md#newrecord) MUST return a new Metrics Record with a [RecordId](#recordid).
+
+If NewRecord is given a recordId that contains 1 to 255 printable ASCII characters
+and does not contain only whitespace,
+the RecordId MUST be that recordId.
+
+Otherwise the worker MUST generate the RecordId.
+A generated RecordId MUST be unique for each Metrics Record,
+SHOULD be a random version 4 UUID,
+and MUST NOT be derived from a plaintext, an encryption context, or any key material.
+
+A supplied recordId MAY repeat, for example when the caller retries a request.
+Documents from different Metrics Records then share a RecordId;
+each document's `_aws.Timestamp` still tells them apart.
+
+NewRecord MUST NOT perform I/O on the calling thread.
+
+NewRecord MUST NOT return an error or throw an exception to the caller.
+
+The worker MUST NOT keep a reference to a Metrics Record it returned.
+A Metrics Record holds its own measurements.
+It shares only the worker's [EMF library client](#emf-library-client)
+or, for a worker without an EMF library, the worker's queue.
 
 ### Recording
 
 [AddTime](metrics-worker.md#addtime),
 [AddCount](metrics-worker.md#addcount),
 and [AddProperty](metrics-worker.md#addproperty)
-MUST only add the record to an in-memory buffer.
+MUST only add the measurement to the Metrics Record's memory.
 
 These behaviors MUST NOT perform I/O on the calling thread.
 
 These behaviors MUST NOT return an error or throw an exception to the caller.
 
-If the record has a transactionId, the worker MUST add it to the open transaction for that transactionId.
-
-If the record has no transactionId, the worker MUST enqueue a document containing only that record.
-
-If the label is `_aws` or `TransactionId`, the worker MUST drop the record.
+If the label is `_aws` or `RecordId`, the Metrics Record MUST drop the measurement.
 
 If the label does not contain 1 to 255 printable ASCII characters,
 or contains only whitespace,
-the worker MUST drop the record.
+the Metrics Record MUST drop the measurement.
 
-If the label already appears in the open transaction from a different behavior,
-the worker MUST drop the record.
+If the label already appears in the Metrics Record from a different behavior,
+the Metrics Record MUST drop the measurement.
 
-### Flush
+A Metrics Record MUST bound the memory its measurements use.
+When that bound is reached, the Metrics Record MUST drop new measurements.
 
-Flush MUST build the documents for the open transaction
-and remove the open transaction.
+### Close
+
+The first call to [Close](metrics-worker.md#close)
+MUST build the documents for the Metrics Record's measurements.
+Later calls to Close MUST do nothing.
 
 A worker with an EMF library MUST pass the documents to the EMF library.
 Whether that performs I/O on the calling thread is the EMF library's behavior.
@@ -241,13 +265,16 @@ Whether that performs I/O on the calling thread is the EMF library's behavior.
 A worker without an EMF library MUST enqueue the documents for the sink
 and MUST NOT perform I/O on the calling thread.
 
-Flush MUST NOT return an error or throw an exception to the caller.
+Close MUST NOT return an error or throw an exception to the caller.
 
-If there is no open transaction for the transactionId, Flush MUST do nothing.
+If the Metrics Record holds no measurements, Close MUST NOT write a document.
+
+A Metrics Record that is closed after its worker's Shutdown has returned
+MUST drop its measurements.
 
 ### Shutdown
 
-Shutdown MUST flush every open transaction.
+[Shutdown](metrics-worker.md#shutdown) does not close Metrics Records that are still open.
 
 A worker without an EMF library MUST attempt to write every queued document
 to the sink before returning.
@@ -256,8 +283,6 @@ A worker with an EMF library MUST shut down the EMF library client
 only if the worker created it.
 If the caller provided the EMF library client, the caller owns its lifecycle,
 and Shutdown MUST NOT shut it down.
-
-After Shutdown returns, every other behavior MUST do nothing.
 
 ## Building documents
 
@@ -289,16 +314,17 @@ If an AddProperty value for a dimension key does not contain
 1 to 1024 printable ASCII characters, or contains only whitespace,
 the worker MUST NOT include that label in the dimension set.
 
-#### TransactionId
+#### RecordId
 
-If the record has a transactionId, the worker MUST write it as a top-level member named `TransactionId`.
-`TransactionId` MUST NOT be included in the dimension set.
+Every document MUST contain a top-level member named `RecordId`
+whose value is the Metrics Record's [RecordId](#recordid).
+`RecordId` MUST NOT be included in the dimension set.
 
 ### Metadata
 
 Every document MUST contain an `_aws` member with:
 
-- `Timestamp`: the time Flush was called, in milliseconds since epoch.
+- `Timestamp`: the time Close was first called, in milliseconds since epoch.
 - `CloudWatchMetrics`: one metric directive with the configured namespace,
   one dimension set as described in [Mapping records to members](#mapping-records-to-members),
   and the document's metric definitions.
@@ -310,12 +336,12 @@ A document MUST NOT contain more than 100 metric definitions.
 
 A metric member whose value is an array MUST NOT contain more than 100 values.
 
-If an open transaction has more than 100 metric members,
+If a Metrics Record has more than 100 metric members,
 the worker MUST split them across multiple documents.
 
 If an AddTime label has more than 100 recorded values,
 the worker MUST split the values across multiple documents.
-Every document from the same transaction MUST contain the same `TransactionId`,
+Every document from the same Metrics Record MUST contain the same `RecordId`,
 dimension members, and non-metric members.
 
 ### Serialization
@@ -330,15 +356,12 @@ A serialized document MUST NOT contain any other newline character.
 The worker MUST hold enqueued documents in a queue no larger than the maximum queue size.
 
 The worker MUST write queued documents to the sink from a thread or task
-other than the threads that call the behaviors.
+other than the threads that call NewRecord or a Metrics Record's behaviors.
 
 If the queue is full, the worker MUST drop either the document being enqueued
 or the oldest document in the queue.
 
-The worker MUST bound the memory used by open transactions.
-When that bound is reached, the worker MUST drop new records.
-
-The worker MUST count every record and document it drops.
+The worker MUST count every measurement and document that it or its Metrics Records drop.
 
 When the dropped count is non-zero, the worker MUST include it in the next document it writes
 as a metric member named `MetricsWorkerDropped` with `Unit` `Count`,
@@ -348,7 +371,7 @@ If writing to the sink fails, the worker MAY retry the write
 a bounded number of times, with a delay between attempts.
 
 Retries MUST run on the thread or task that writes to the sink,
-never on the threads that call the behaviors.
+never on the threads that call NewRecord or a Metrics Record's behaviors.
 
 If the write still fails after the last attempt, or the worker does not retry,
 the worker MUST drop every document in that write and count each one as dropped.
@@ -408,7 +431,7 @@ One Encrypt call with `Library` and `Operation` as dimension keys:
   "KmsCallCount": 1,
   "OperationLatency": [12.25],
   "AlgorithmSuite": "0x0578",
-  "TransactionId": "7f3c2a"
+  "RecordId": "9b2f4c1e-6a7d-4e3b-8f0a-2c5d1e7b4a90"
 }
 ```
 
