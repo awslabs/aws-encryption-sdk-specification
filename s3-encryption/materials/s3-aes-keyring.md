@@ -47,6 +47,11 @@ The AesKeyring MUST encrypt with AES/GCM. The AesKeyring MUST NOT encrypt with A
 
 ### OnEncrypt
 
+OnEncrypt uses the following values from the input [encryption materials](../../framework/structures.md#encryption-materials):
+
+- `AlgorithmSuite` sets the length of a generated plaintext data key and the AES-GCM AAD.
+- `PlaintextDataKey` is the data key to encrypt. If it is absent, OnEncrypt generates one.
+
 The AesKeyring MUST implement the OnEncrypt operation. If a non-empty Materials Description was provided on initialization, OnEncrypt MUST set it on the [encryption materials](../structures.md#encryption-materials). The AesKeyring MUST NOT use the [encryption context](../structures.md#encryption-context) to encrypt the data key. If the input encryption materials do not contain a plaintext data key, OnEncrypt MUST generate one using a cryptographically secure random number generator. The generated plaintext data key MUST have the data-key length specified by the algorithm suite in the encryption materials.
 
 OnEncrypt MUST encrypt the plaintext data key using AES-GCM. The AES-GCM parameters are constructed as follows:
@@ -70,6 +75,13 @@ If AES-GCM encryption succeeds, OnEncrypt MUST add an [encrypted data key](../st
 OnEncrypt MUST return the output EncryptionMaterials containing the plaintext data key and encrypted data key.
 
 ### OnDecrypt
+
+OnDecrypt uses the following values from the input [decryption materials](../../framework/structures.md#decryption-materials) and [encrypted data key](../../framework/structures.md#encrypted-data-key):
+
+- `KeyProviderInfo` of the encrypted data key selects the wrapping algorithm.
+- `Ciphertext` of the encrypted data key is the bytes to decrypt.
+- `AlgorithmSuite` of the decryption materials sets the AES-GCM AAD.
+- `MaterialsDescription` of the decryption materials selects the decryption key.
 
 The AesKeyring MUST implement the OnDecrypt operation. The AesKeyring MUST choose the wrapping algorithm from the Key Provider Info of the Encrypted Data Key, using the table in [Supported Wrapping Algorithms](#supported-wrapping-algorithms). If the Key Provider Info is not "AES/GCM", "AESWrap", or "AES", OnDecrypt MUST throw an exception. If decryption using AESWrap is attempted while legacy wrapping algorithms are not enabled, OnDecrypt MUST throw an exception. If decryption using AES is attempted while legacy wrapping algorithms are not enabled, OnDecrypt MUST throw an exception.
 
