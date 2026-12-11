@@ -89,7 +89,7 @@ If decryption fails, OnDecrypt MUST throw an exception and MUST NOT set the plai
 
 #### Decryption Key Selection
 
-The wrapping key provided during initialization is the primary wrapping key. If additional decryption key material is configured and the Materials Description in the decryption materials exactly matches an entry, OnDecrypt MUST select the AES key associated with that entry. If no entry matches, or no additional decryption key material is configured, OnDecrypt MUST select the primary wrapping key. Two Materials Descriptions MUST be considered a match if and only if they contain exactly the same keys and values, regardless of entry order. Each additional decryption key MUST satisfy the wrapping-key requirements defined in [Initialization](#initialization).
+The wrapping key provided during initialization is the primary wrapping key. If additional decryption key material is configured and the Materials Description in the decryption materials exactly matches an entry, OnDecrypt MUST select the AES key associated with that entry. If no entry matches, or no additional decryption key material is configured, OnDecrypt MUST select the primary wrapping key. OnDecrypt SHOULD throw an exception if it selects the primary wrapping key and the Materials Description in the decryption materials does not match the one provided on initialization. If this would be a breaking change for an existing implementation, OnDecrypt MUST NOT throw for this reason. Two Materials Descriptions MUST be considered a match if and only if they contain exactly the same keys and values, regardless of entry order. Each additional decryption key MUST satisfy the wrapping-key requirements defined in [Initialization](#initialization).
 
 #### AES/GCM
 
