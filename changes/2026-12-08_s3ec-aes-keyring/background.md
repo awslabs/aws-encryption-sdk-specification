@@ -10,6 +10,8 @@
 - S3EC: the Amazon S3 Encryption Client.
   Its AES keyring is the [AES Keyring](../../s3-encryption/materials/s3-aes-keyring.md).
 - Legacy wrapping algorithms: AESWrap and AES/ECB, which objects written by the V1 S3EC client use.
+- Primary wrapping key: the wrapping key given to the S3EC AES Keyring on initialization.
+  It is the only key the keyring encrypts with. Additional decryption keys are only used on decrypt.
 
 ### Conventions used in this document
 
@@ -18,6 +20,11 @@ The key words
 "SHOULD", "SHOULD NOT", "RECOMMENDED", "MAY", and "OPTIONAL"
 in this document are to be interpreted as described in
 [RFC 2119](https://tools.ietf.org/html/rfc2119).
+
+## Out of Scope
+
+Onboarding the S3EC to the MPL is not part of this project.
+This document only explains how the S3EC AES Keyring differs from the MPL Raw AES Keyring.
 
 ## Issues and Alternatives
 
@@ -48,16 +55,21 @@ So the S3EC AES Keyring keeps the existing S3EC format, even where it differs fr
 - AAD
   - MPL: the serialized encryption context.
   - S3EC: the content-cipher identifier, which is also stored in the object's metadata: "115" in the V3 format and "AES/GCM/NoPadding" in the V2 format.
-    S3EC Java picks this value from the algorithm suite instead of reading it from the metadata.
+- Materials Description
+  - MPL: not used.
+  - S3EC: a map of string keys and values that describes the wrapping key. It is an S3EC concept, separate from the encryption context. It is only used to choose the decryption key, and it is not authenticated.
 - Encryption context
   - MPL: authenticated, because it is the AAD.
-  - S3EC: not used. New implementations throw if it is set, and existing implementations warn.
+  - S3EC: not used by AES Keyring. New implementations throw if it is set, and existing implementations warn.
 - Encrypted data keys on decrypt
   - MPL: a list. The keyring tries each one whose key namespace, key name, IV length, and tag length match, until one decrypts.
-  - S3EC: exactly one.
+  - S3EC: exactly one under normal conditions.
 - Choosing the decryption key
   - MPL: the key name in the encrypted data key. An old key needs its own keyring, for example in a multi-keyring.
-  - S3EC: the Materials Description stored with the object. If it exactly matches an additional decryption key, that key is used. Otherwise the primary wrapping key is used.
+  - S3EC: the Materials Description stored with the object. If it exactly matches an additional decryption key, that key is used. Otherwise the primary wrapping key is used. New implementations first check that the Materials Description matches the primary wrapping key's, and throw if it does not.
+- Multiple wrapping keys
+  - MPL: a [multi-keyring](../../framework/multi-keyring.md). On encrypt, the generator and each child keyring wrap the data key. On decrypt, it tries the generator first, then each child, until one works.
+  - S3EC: one keyring with a primary wrapping key and additional decryption keys. On encrypt, only the primary wrapping key wraps the data key. Additional decryption keys never encrypt. On decrypt, it picks one key from the Materials Description and does not try any other key.
 - Wrapping algorithms
   - MPL: AES-GCM only.
   - S3EC: encrypts with AES-GCM only. When legacy wrapping algorithms are enabled, it also decrypts AESWrap and AES/ECB.
