@@ -7,6 +7,11 @@
 
 ### Changelog
 
+- 0.3.0
+
+  - Say what DeleteCacheEntry does to an in flight key.
+  - Put the Inflight TTL limit on every blocked GetCacheEntry.
+
 - 0.2.0
 
   - Add Time Units
@@ -161,6 +166,10 @@ that NoSuchEntry was returned, with accuracy to the second.
 
 PutCacheEntry MUST mark the key as not in flight.
 
+### DeleteCacheEntry
+
+DeleteCacheEntry MUST mark the key as not in flight.
+
 ### Within Grace Period
 
 A time `now` MUST be considered within the [grace period](#grace-period) for an entry that expires
@@ -205,6 +214,9 @@ and no other thread is currently fetching new materials. Specifically --
 
 If the key is **not** found in the cache,
 one thread receives NoSuchEntry, while others are blocked until an entry appears. Specifically --
+
+- If GetCacheEntry has blocked for longer than the [Inflight TTL](#inflight-ttl),
+  it MUST stop blocking and fail with an "InFlightTTL exceeded" error.
 
 - If the number of things inflight is greater than or equal to the [FanOut](#fanout)
   GetCacheEntry MUST block until a [FanOut](#fanout) slot is available, or the key appears in the cache.

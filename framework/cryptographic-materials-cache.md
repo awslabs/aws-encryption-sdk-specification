@@ -5,10 +5,14 @@
 
 ## Version
 
-0.5.0
+0.6.0
 
 ### Changelog
 
+- 0.6.0
+  - Define the unit of creation and expiry times.
+  - Say what Get Cache Entry returns after a put or a delete.
+  - Add the No Cache.
 - 0.5.2
   - Add specific language for multi-threading, and PutItem where the item already exists.
 - 0.5.1
@@ -78,10 +82,12 @@ materials to be cached along with other metadata.
 #### Creation Time
 
 Timestamp when the cache entry was created.
+It MUST be a number of seconds since the Unix epoch (1970-01-01T00:00:00Z).
 
 #### Expiry Time
 
 Timestamp when the cache entry expires.
+It MUST be a number of seconds since the Unix epoch (1970-01-01T00:00:00Z).
 
 #### Usage Metadata
 
@@ -135,6 +141,8 @@ Also provided are :
 - SynchronizedLocalCMC : a thread safe wrapper around the local CMC.
 - StormTrackerCMC : a thread safe wrapper around the local CMC, which also ameliorates KMS storms,
   by preventing multiple clients from resolving the same KMS key at the same time.
+- No Cache : a CMC that stores nothing.
+  Its Get Cache Entry MUST always return a cache miss.
 
 ## Behaviors
 
@@ -163,6 +171,10 @@ has not exceeded it's stored [TTL](#time-to-live-ttl).
 A successful call to Get Entry returns the [cache entry](#cache-entry)
 and an unsuccessful call returns a cache miss.
 
+If Get Cache Entry returns a cache entry,
+it MUST be the entry from the most recent Put Cache Entry for that cache ID,
+with every usage metadata update made to it since.
+
 If used in a multi-threaded context :
 
 - Get Cache Entry MAY return a cache miss when the TTL has net yet been exceeded.
@@ -175,6 +187,10 @@ If used in a multi-threaded context :
 Attempts to delete a cache entry from the CMC.
 
 If no cache entry exists for the specified cache ID, Delete Cache Entry must return successfully.
+
+After Delete Cache Entry returns,
+Get Cache Entry for that cache ID MUST return a cache miss
+until a later Put Cache Entry for that cache ID.
 
 ## Background Processing
 
