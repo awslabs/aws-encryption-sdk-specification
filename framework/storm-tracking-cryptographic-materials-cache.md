@@ -3,6 +3,19 @@
 
 # Storm Tracking Cryptographic Materials Cache
 
+## Version
+
+### Changelog
+
+- 0.2.0
+
+  - Add Time Units
+  - Clarify Inflight TTL and Grace Interval
+
+- 0.1.0
+  - Initial record
+  - [Thread Safe Cache](../changes/2023-06-19_thread_safe_cache/change.md)
+
 ## Overview
 
 The storm tracking Cryptographic Materials Cache (storm tracking CMC)
@@ -197,17 +210,15 @@ and no other thread is currently fetching new materials. Specifically --
 If the key is **not** found in the cache,
 one thread receives NoSuchEntry, while others are blocked until an entry appears. Specifically --
 
-- If GetCacheEntry has blocked for longer than the [Inflight TTL](#inflight-ttl),
-  it MUST stop blocking and fail with an "InFlightTTL exceeded" error.
-
 - If the number of things inflight is greater than or equal to the [FanOut](#fanout)
   GetCacheEntry MUST block until a [FanOut](#fanout) slot is available, or the key appears in the cache.
 
 - If the key _is not_ inflight
   GetCacheEntry MUST return NoSuchEntry and mark that key as inflight at the current time.
 
-- If the key _is_ inflight
-  and the time spent so far exceeds the [Inflight TTL](#inflight-ttl), the operation MUST fail.
+- If GetCacheEntry would block, and has already blocked for longer than the [Inflight TTL](#inflight-ttl)
+  since this GetCacheEntry call started,
+  it MUST stop blocking and fail with an "InFlightTTL exceeded" error.
 
 - If the key _is_ inflight
   and the current time _is_ [within the grace interval](#within-grace-interval)
