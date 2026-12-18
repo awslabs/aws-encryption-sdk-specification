@@ -3,19 +3,6 @@
 
 # Storm Tracking Cryptographic Materials Cache
 
-## Version
-
-### Changelog
-
-- 0.2.0
-
-  - Add Time Units
-  - Clarify Inflight TTL and Grace Interval
-
-- 0.1.0
-  - Initial record
-  - [Thread Safe Cache](../changes/2023-06-19_thread_safe_cache/change.md)
-
 ## Overview
 
 The storm tracking Cryptographic Materials Cache (storm tracking CMC)

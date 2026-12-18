@@ -3,29 +3,6 @@
 
 # Cryptographic Materials Cache Interface
 
-## Version
-
-0.5.0
-
-### Changelog
-
-- 0.5.2
-  - Add specific language for multi-threading, and PutItem where the item already exists.
-- 0.5.1
-  - Rename Hierarchical Materials to Branch Key Materials.
-  - Add Beacon Key Materials to allowed materials in the cache.
-- 0.5.0
-  - Add Hierarchical Materials to the materials
-    allowed in the cache.
-- 0.4.0
-  - Updating the interface. Moving elements from the Local CMC to the interface.
-- 0.3.0
-  - [Return Nothing from Put Cache Entry in Cryptographic Materials Cache](../changes/2020-07-20_put-cache-entry-returns-nothing/change.md)
-- 0.2.0
-  - [Refactor Cryptographic Materials Cache Specification](../changes/2020-07-14_refactor-cmc-spec/change.md)
-- 0.1.0-preview
-  - Initial record
-
 ## Implementations
 
 | Language     | Confirmed Compatible with Spec Version | Minimum Version Confirmed | Implementation                                                                                                                                                                                                                                                                                  |
@@ -78,12 +55,12 @@ materials to be cached along with other metadata.
 #### Creation Time
 
 Timestamp when the cache entry was created.
-It MUST be in seconds since the Unix epoch (1970-01-01T00:00:00Z).
+It MUST be measured from the Unix epoch (1970-01-01T00:00:00Z).
 
 #### Expiry Time
 
 Timestamp when the cache entry expires.
-It MUST be in seconds since the Unix epoch (1970-01-01T00:00:00Z).
+It MUST be measured from the Unix epoch (1970-01-01T00:00:00Z).
 
 #### Usage Metadata
 
@@ -114,7 +91,7 @@ This is generale the [expiry time](#expiry-time).
 After a cache entry's TTL has elapsed,
 we say that the entry is _TTL-expired_,
 and a CMC MUST NOT return the entry to any caller.
-The CMC MUST compare the Expiry Time with the current time in seconds since the Unix epoch.
+The CMC MUST compare the Expiry Time with the current time measured from the Unix epoch.
 
 However the [creation time](#creation-time) is also include
 in case a stricter view of TTL is enforced by a caller.

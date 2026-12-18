@@ -3,21 +3,6 @@
 
 # Caching Cryptographic Materials Manager
 
-## Version
-
-0.4.0
-
-### Changelog
-
-- 0.4.0
-  - [Update Cache Entry Identifier Formulas for Caching Cryptographic Materials Manager](../changes/2024-09-13_cache-across-hierarchical-keyrings/change.md)
-- 0.3.0
-  - [Specify Cache Entry Identifier Formulas for Caching Cryptographic Materials Manager](../changes/2020-07-17_cache-entry-identifier-formulas/change.md)
-- 0.2.0
-  - [Clarify Caching Cryptographic Materials Manager Initialization Parameters](../changes/2020-07-15_clarify-caching-cmm-init-params/change.md)
-- 0.1.0-preview
-  - Initial record
-
 ## Implementations
 
 | Language   | Confirmed Compatible with Spec Version | Minimum Version Confirmed | Implementation                                                                                                                                                                                  |
