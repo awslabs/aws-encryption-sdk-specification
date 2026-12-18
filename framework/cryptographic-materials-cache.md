@@ -3,29 +3,6 @@
 
 # Cryptographic Materials Cache Interface
 
-## Version
-
-0.5.0
-
-### Changelog
-
-- 0.5.2
-  - Add specific language for multi-threading, and PutItem where the item already exists.
-- 0.5.1
-  - Rename Hierarchical Materials to Branch Key Materials.
-  - Add Beacon Key Materials to allowed materials in the cache.
-- 0.5.0
-  - Add Hierarchical Materials to the materials
-    allowed in the cache.
-- 0.4.0
-  - Updating the interface. Moving elements from the Local CMC to the interface.
-- 0.3.0
-  - [Return Nothing from Put Cache Entry in Cryptographic Materials Cache](../changes/2020-07-20_put-cache-entry-returns-nothing/change.md)
-- 0.2.0
-  - [Refactor Cryptographic Materials Cache Specification](../changes/2020-07-14_refactor-cmc-spec/change.md)
-- 0.1.0-preview
-  - Initial record
-
 ## Implementations
 
 | Language     | Confirmed Compatible with Spec Version | Minimum Version Confirmed | Implementation                                                                                                                                                                                                                                                                                  |
@@ -78,10 +55,12 @@ materials to be cached along with other metadata.
 #### Creation Time
 
 Timestamp when the cache entry was created.
+It MUST be measured from the Unix epoch (1970-01-01T00:00:00Z).
 
 #### Expiry Time
 
 Timestamp when the cache entry expires.
+It MUST be measured from the Unix epoch (1970-01-01T00:00:00Z).
 
 #### Usage Metadata
 
@@ -112,6 +91,7 @@ This is generale the [expiry time](#expiry-time).
 After a cache entry's TTL has elapsed,
 we say that the entry is _TTL-expired_,
 and a CMC MUST NOT return the entry to any caller.
+The CMC MUST compare the Expiry Time with the current time measured from the Unix epoch.
 
 However the [creation time](#creation-time) is also include
 in case a stricter view of TTL is enforced by a caller.
@@ -135,6 +115,8 @@ Also provided are :
 - SynchronizedLocalCMC : a thread safe wrapper around the local CMC.
 - StormTrackerCMC : a thread safe wrapper around the local CMC, which also ameliorates KMS storms,
   by preventing multiple clients from resolving the same KMS key at the same time.
+- No Cache : a CMC that stores nothing.
+  Its Get Cache Entry MUST always return a cache miss.
 
 ## Behaviors
 
@@ -148,8 +130,7 @@ Attempts to put a cache entry for the specified cache ID.
 If a cache entry for the given cache ID exists in the cache, it must be removed.
 The CMC MUST create a new cache entry for the specified cache ID.
 This operation MUST NOT return the inserted cache entry.
-The cache entry MUST include all [usage metadata](#usage-metadata)
-since this information can not be updated after the put operation.
+The cache entry MUST include all [usage metadata](#usage-metadata).
 
 If used in a multi-threaded context,
 the next [Get Cache Entry](#get-cache-entry) operation
@@ -163,6 +144,10 @@ has not exceeded it's stored [TTL](#time-to-live-ttl).
 A successful call to Get Entry returns the [cache entry](#cache-entry)
 and an unsuccessful call returns a cache miss.
 
+If Get Cache Entry returns a cache entry,
+it MUST be the entry from the most recent Put Cache Entry for that cache ID,
+with every [Update Usage Metadata](#update-usage-metadata) made to it since.
+
 If used in a multi-threaded context :
 
 - Get Cache Entry MAY return a cache miss when the TTL has net yet been exceeded.
@@ -175,6 +160,16 @@ If used in a multi-threaded context :
 Attempts to delete a cache entry from the CMC.
 
 If no cache entry exists for the specified cache ID, Delete Cache Entry must return successfully.
+
+After Delete Cache Entry returns,
+Get Cache Entry for that cache ID MUST return a cache miss
+until a later Put Cache Entry for that cache ID.
+
+### Update Usage Metadata
+
+Update Usage Metadata MUST add one to the [Message Usage](#message-usage)
+and the given number of bytes to the [Bytes Usage](#bytes-usage)
+of the cache entry for the specified cache ID.
 
 ## Background Processing
 

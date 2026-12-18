@@ -3,21 +3,6 @@
 
 # Caching Cryptographic Materials Manager
 
-## Version
-
-0.4.0
-
-### Changelog
-
-- 0.4.0
-  - [Update Cache Entry Identifier Formulas for Caching Cryptographic Materials Manager](../changes/2024-09-13_cache-across-hierarchical-keyrings/change.md)
-- 0.3.0
-  - [Specify Cache Entry Identifier Formulas for Caching Cryptographic Materials Manager](../changes/2020-07-17_cache-entry-identifier-formulas/change.md)
-- 0.2.0
-  - [Clarify Caching Cryptographic Materials Manager Initialization Parameters](../changes/2020-07-15_clarify-caching-cmm-init-params/change.md)
-- 0.1.0-preview
-  - Initial record
-
 ## Implementations
 
 | Language   | Confirmed Compatible with Spec Version | Minimum Version Confirmed | Implementation                                                                                                                                                                                  |
@@ -146,7 +131,12 @@ The caching CMM MUST use the formulas specified in [Appendix A](#appendix-a-cach
 in order to compute the [cache entry identifier](cryptographic-materials-cache.md#cache-identifier).
 
 If a cache entry is found, the caching CMM MUST return the encryption materials retrieved.
-If a cache entry is not found or the cache entry is expired, the caching CMM MUST then attempt to obtain the encryption materials
+The caching CMM MUST NOT return cached encryption materials
+that would encrypt more messages than [Limit Messages](#limit-messages)
+or more bytes than [Limit Bytes](#limit-bytes).
+If a cache entry is not found, the cache entry is expired,
+or returning it would exceed Limit Messages or Limit Bytes,
+the caching CMM MUST then attempt to obtain the encryption materials
 by making a call to the underlying CMM's [Get Encryption Materials](cmm-interface.md#get-encryption-materials).
 
 If the [algorithm suite](algorithm-suites.md) requested does not contain an [Identity KDF](algorithm-suites.md#identity-kdf),
