@@ -5,12 +5,10 @@
 
 ## Version
 
-0.5.0
+0.4.0
 
 ### Changelog
 
-- 0.5.0
-  - Say that the caching CMM never returns encryption materials past their limits.
 - 0.4.0
   - [Update Cache Entry Identifier Formulas for Caching Cryptographic Materials Manager](../changes/2024-09-13_cache-across-hierarchical-keyrings/change.md)
 - 0.3.0

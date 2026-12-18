@@ -7,11 +7,6 @@
 
 ### Changelog
 
-- 0.3.0
-
-  - Say what DeleteCacheEntry does to an in flight key.
-  - Put the Inflight TTL limit on every blocked GetCacheEntry.
-
 - 0.2.0
 
   - Add Time Units

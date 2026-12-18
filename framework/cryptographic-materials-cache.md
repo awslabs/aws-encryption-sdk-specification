@@ -5,14 +5,10 @@
 
 ## Version
 
-0.6.0
+0.5.0
 
 ### Changelog
 
-- 0.6.0
-  - Define the unit of creation and expiry times.
-  - Say what Get Cache Entry returns after a put or a delete.
-  - Add the No Cache.
 - 0.5.2
   - Add specific language for multi-threading, and PutItem where the item already exists.
 - 0.5.1
