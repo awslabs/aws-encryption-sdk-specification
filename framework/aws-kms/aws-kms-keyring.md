@@ -13,6 +13,7 @@
 
   - Add the checks that every implementation makes on grant tokens, input materials,
     AWS KMS responses and encrypted data key ciphertexts
+  - [Pull request link for discussions](https://github.com/awslabs/aws-encryption-sdk-specification/pull/333)
 
 - 0.3.0
 
