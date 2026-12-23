@@ -5,9 +5,14 @@
 
 ## Version
 
-0.3.0
+0.4.0
 
 ### Changelog
+
+- 0.4.0
+
+  - Add the checks that every implementation makes on grant tokens, input materials,
+    AWS KMS responses and encrypted data key ciphertexts
 
 - 0.3.0
 
@@ -63,10 +68,21 @@ On initialization, the caller:
 The AWS KMS key identifier MUST NOT be null or empty.
 The AWS KMS key identifier MUST be [a valid identifier](aws-kms-key-arn.md#a-valid-aws-kms-identifier).
 The AWS KMS SDK client MUST NOT be null.
+If the caller provides more than 10 grant tokens, initialization MUST fail.
+If the caller provides a grant token shorter than 1 character or longer than 8192 characters,
+initialization MUST fail.
+AWS KMS rejects a request with grant tokens outside these limits.
 
 ## OnEncrypt
 
 OnEncrypt MUST take [encryption materials](../structures.md#encryption-materials) as input.
+
+If the input [encryption materials](../structures.md#encryption-materials) contain a plaintext data key
+whose length is not the [key derivation input length](../algorithm-suites.md#key-derivation-input-length)
+of their [algorithm suite](../algorithm-suites.md), OnEncrypt MUST fail.
+If the input [encryption materials](../structures.md#encryption-materials) contain a [signing key](../structures.md#signing-key)
+and their [algorithm suite](../algorithm-suites.md) does not contain an asymmetric signing algorithm,
+OnEncrypt MUST fail.
 
 If the input [encryption materials](../structures.md#encryption-materials) do not contain a plaintext data key
 OnEncrypt MUST attempt to generate a new plaintext data key
@@ -88,6 +104,13 @@ OnEncrypt MUST NOT modify the [encryption materials](../structures.md#encryption
 If the Generate Data Key call succeeds, OnEncrypt MUST verify that the response `Plaintext` length matches
 the specification of the [algorithm suite](../algorithm-suites.md)'s Key Derivation Input Length field.
 The Generate Data Key response’s `KeyId` MUST be [a valid AWS KMS key ARN](aws-kms-key-arn.md#a-valid-aws-kms-arn).
+If the Generate Data Key response’s `KeyId` is longer than 65535 bytes as UTF-8, OnEncrypt MUST fail.
+The `KeyId` becomes the [key provider information](../structures.md#key-provider-information),
+which holds at most 65535 bytes.
+If the Generate Data Key response has no `CiphertextBlob`, OnEncrypt MUST fail.
+If the Generate Data Key response’s `CiphertextBlob` is not 1 to 6144 bytes long, OnEncrypt MUST fail.
+If the Generate Data Key response has a `CiphertextForRecipient`, OnEncrypt MUST fail.
+The request names no recipient, so AWS KMS does not return a `CiphertextForRecipient`.
 If verified, OnEncrypt:
 
 - MUST set the plaintext data key on the [encryption materials](../structures.md#encryption-materials) as the response `Plaintext`.
@@ -119,12 +142,19 @@ If the Encrypt call succeeds the response’s `KeyId` MUST be [A valid AWS KMS k
 - The [key provider id](../structures.md#key-provider-id) MUST be "aws-kms".
 - The [key provider information](../structures.md#key-provider-information) MUST be the response `KeyId`. Note that the `KeyId` in the response is always in key ARN format.
 
+If the Encrypt response’s `KeyId` is longer than 65535 bytes as UTF-8, OnEncrypt MUST fail.
+If the Encrypt response has no `CiphertextBlob`, OnEncrypt MUST fail.
+
 If all Encrypt calls succeed, OnEncrypt MUST output the modified [encryption materials](../structures.md#encryption-materials).
 
 ## OnDecrypt
 
 OnDecrypt MUST take [decryption materials](../structures.md#decryption-materials) and
 a list of [encrypted data keys](../structures.md#encrypted-data-key) as input.
+
+If the input [decryption materials](../structures.md#decryption-materials) contain a [verification key](../structures.md#verification-key)
+and their [algorithm suite](../algorithm-suites.md) does not contain an asymmetric signing algorithm,
+OnDecrypt MUST fail.
 
 If the [decryption materials](../structures.md#decryption-materials) already contained a valid plaintext data key
 OnDecrypt MUST return an error.
@@ -137,6 +167,10 @@ The set of encrypted data keys MUST first be filtered to match this keyring’s 
 
 For each encrypted data key in the filtered set, one at a time, the OnDecrypt MUST attempt to decrypt the data key.
 If this attempt results in an error, then these errors MUST be collected.
+
+If an encrypted data key’s [ciphertext](../structures.md#ciphertext) is not 1 to 6144 bytes long,
+the attempt to decrypt it MUST fail without calling AWS KMS Decrypt.
+AWS KMS ciphertexts are 1 to 6144 bytes long.
 
 To attempt to decrypt a particular [encrypted data key](../structures.md#encrypted-data-key),
 OnDecrypt MUST call [AWS KMS Decrypt](https://docs.aws.amazon.com/kms/latest/APIReference/API_Decrypt.html) with the configured AWS KMS client.
