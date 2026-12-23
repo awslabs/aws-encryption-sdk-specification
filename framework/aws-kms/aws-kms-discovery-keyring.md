@@ -5,15 +5,9 @@
 
 ## Version
 
-0.4.0
+0.3.0
 
 ### Changelog
-
-- 0.4.0
-
-  - Fail initialization on a discovery filter with no accounts or an empty account,
-    and skip an encrypted data key from another provider before reading its provider info
-  - [Pull request link for discussions](https://github.com/awslabs/aws-encryption-sdk-specification/pull/333)
 
 - 0.3.0
 
@@ -67,9 +61,6 @@ On initialization the caller MUST provide:
 - An optional list of AWS KMS grant tokens
 
 The AWS KMS SDK client MUST NOT be null.
-If the discovery filter has an empty set of accounts, initialization MUST fail.
-If the discovery filter's set of accounts contains an empty string, initialization MUST fail.
-A discovery filter with no account that can match would filter out every encrypted data key.
 
 ## OnEncrypt
 
@@ -90,10 +81,6 @@ For the encrypted data key to match
 - The provider info MUST be a [valid AWS KMS ARN](aws-kms-key-arn.md#a-valid-aws-kms-arn) with a resource type of `key` or OnDecrypt MUST fail.
 - If a discovery filter is configured, its partition and the provider info partition MUST match.
 - If a discovery filter is configured, its set of accounts MUST contain the provider info account.
-
-If an encrypted data key's provider ID does not match “aws-kms”,
-OnDecrypt MUST NOT fail because of that encrypted data key's provider info.
-Another key provider, such as a raw AES keyring, writes provider info that need not be an AWS KMS ARN or UTF-8.
 
 For each encrypted data key in the filtered set, one at a time, the OnDecrypt MUST attempt to decrypt the data key. If this attempt results in an error, then these errors are collected.
 
